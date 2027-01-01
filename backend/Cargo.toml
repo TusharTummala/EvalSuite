@@ -1,0 +1,48 @@
+[package]
+name = "evalsuite-backend"
+version = "0.1.0"
+edition = "2021"
+description = "EvalSuite examination management system - REST API"
+license = "MIT"
+
+[[bin]]
+name = "evalsuite-backend"
+path = "src/main.rs"
+
+[lib]
+name = "evalsuite"
+path = "src/lib.rs"
+
+[dependencies]
+argon2 = "0.5"
+axum = "0.8"
+axum-extra = { version = "0.10", features = ["cookie"] }
+chrono = "0.4"
+dotenvy = "0.15"
+futures = "0.3"
+hex = "0.4"
+mongodb = "3"
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+time = "0.3"
+tokio = { version = "1", features = ["full"] }
+tower-http = { version = "0.6", features = ["cors", "trace", "set-header"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+criterion = "0.5"
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+
+[[bench]]
+name = "scoring"
+harness = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
