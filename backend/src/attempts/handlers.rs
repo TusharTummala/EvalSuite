@@ -1,4 +1,25 @@
-//! Student-facing endpoints: browse examinations, take them, see results (FR-33 .. FR-50).
+
+/*
+ =============================================================================
+ Student Examination API
+ =============================================================================
+
+ Implements the student-facing examination endpoints for browsing
+ examinations, managing attempts, submitting answers, and viewing results.
+
+ Responsibilities:
+   - List published examinations available to the authenticated student.
+   - Provide examination details, instructions, and attempt history.
+   - Start or resume examination attempts.
+   - Load and validate student-owned examination attempts.
+   - Save, clear, and flag answers for review.
+   - Submit attempts and retrieve scored results.
+   - Provide examination history and leaderboards.
+   - Calculate performance analytics across visible results.
+   - Enforce examination eligibility and result visibility rules.
+
+ =============================================================================
+*/
 
 use super::repository as repo;
 use super::service::{self, GRACE_MS};
@@ -21,6 +42,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+/*
+ Loads an examination and verifies that it is published and available
+ to the specified student according to the examination eligibility rules.
+*/
 async fn load_visible_exam(state: &AppState, id: &str, student_id: &str) -> AppResult<Exam> {
     let exam = exam_repo::find_by_id(&state.db, id).await?;
     exam.filter(|e| {
@@ -29,6 +54,12 @@ async fn load_visible_exam(state: &AppState, id: &str, student_id: &str) -> AppR
     .ok_or_else(|| AppError::not_found("examination"))
 }
 
+/*
+ Represents an examination in the student-facing examination catalogue.
+
+ Includes examination configuration, attempt usage, availability,
+ active attempt information, and result visibility where permitted.
+*/
 #[derive(Serialize)]
 struct StudentExamItem {
     id: String,
@@ -49,6 +80,12 @@ struct StudentExamItem {
     best_percentage: Option<f64>,
 }
 
+/*
+ Builds the student-facing representation of an examination.
+
+ Derives its current phase, active attempt, attempt count, subject list,
+ best scored percentage, and whether another attempt can be started.
+*/
 fn item_for(exam: &Exam, attempts: &[crate::database::models::Attempt], now: i64) -> StudentExamItem {
     let phase = rules::phase(exam, now);
     let active = attempts.iter().find(|a| a.status == AttemptStatus::InProgress && now <= a.deadline_at);
@@ -79,6 +116,13 @@ fn item_for(exam: &Exam, attempts: &[crate::database::models::Attempt], now: i64
 }
 
 /// FR-33: examinations the student may see.
+
+/*
+ Lists published examinations available to the authenticated student.
+
+ Groups the student's attempts by examination and returns each examination
+ with its current availability, attempt usage, and permitted score information.
+*/
 pub async fn list_exams(State(state): State<AppState>, StudentUser(me): StudentUser) -> AppResult<Json<Value>> {
     let exams = exam_repo::list_published_for_student(&state.db, &me.id).await?;
     let attempts = repo::list_for_student(&state.db, &me.id).await?;
@@ -93,6 +137,13 @@ pub async fn list_exams(State(state): State<AppState>, StudentUser(me): StudentU
 }
 
 /// FR-34: examination details and instructions (no questions).
+
+/*
+ Returns examination details and instructions without exposing the questions.
+
+ Includes the student's attempt history and examination settings relevant
+ to the examination instructions and result visibility.
+*/
 pub async fn get_exam(
     State(state): State<AppState>,
     StudentUser(me): StudentUser,
@@ -116,6 +167,13 @@ pub async fn get_exam(
 }
 
 /// FR-35 / FR-43: start an examination, or resume the in-progress attempt.
+
+/*
+ Starts a new examination attempt or resumes an existing in-progress attempt.
+
+ Delegates attempt creation, eligibility enforcement, and resume handling
+ to the examination attempt service.
+*/
 pub async fn start(
     State(state): State<AppState>,
     StudentUser(me): StudentUser,
@@ -126,7 +184,12 @@ pub async fn start(
     Ok(Json(json!({ "attempt_id": attempt.id, "resumed": resumed })))
 }
 
-/// Load an attempt owned by the student. If its time has run out it is closed automatically.
+/*
+ Loads an examination attempt belonging to the specified student.
+
+ Automatically finalizes an in-progress attempt once its deadline and
+ configured grace period have elapsed.
+*/
 async fn load_attempt(state: &AppState, id: &str, student_id: &str) -> AppResult<crate::database::models::Attempt> {
     let attempt = repo::find_by_id(&state.db, id)
         .await?
@@ -138,6 +201,12 @@ async fn load_attempt(state: &AppState, id: &str, student_id: &str) -> AppResult
     Ok(attempt)
 }
 
+/*
+ Retrieves the current state of a student's examination attempt.
+
+ Returns the attempt view while it is in progress, or a submitted status
+ once the attempt has been finalized.
+*/
 pub async fn get_attempt(
     State(state): State<AppState>,
     StudentUser(me): StudentUser,
@@ -152,6 +221,12 @@ pub async fn get_attempt(
     Ok(Json(json!({ "status": "in_progress", "attempt": view })))
 }
 
+/*
+ Represents the answer update submitted by a student.
+
+ A missing or null selected option clears the current selection.
+ The review flag is optional and preserves its previous value when omitted.
+*/
 #[derive(Deserialize)]
 pub struct SaveAnswer {
     /// `null` clears the selection (FR-38).
@@ -160,6 +235,13 @@ pub struct SaveAnswer {
 }
 
 /// FR-37 / FR-38 / FR-39: autosave an answer, clear it, or flag it for review.
+
+/*
+ Saves or updates an answer for a question in an active examination attempt.
+
+ Verifies attempt ownership, submission status, question membership, and
+ selected option validity before persisting the answer state.
+*/
 pub async fn save_answer(
     State(state): State<AppState>,
     StudentUser(me): StudentUser,
@@ -194,6 +276,13 @@ pub async fn save_answer(
 }
 
 /// FR-41 / FR-42: submit. Safe to call repeatedly; only the first call scores the attempt.
+
+/*
+ Submits and finalizes an examination attempt.
+
+ Checks that the attempt belongs to the authenticated student before
+ delegating finalization and scoring to the attempt service.
+*/
 pub async fn submit(
     State(state): State<AppState>,
     StudentUser(me): StudentUser,
@@ -204,6 +293,12 @@ pub async fn submit(
     Ok(Json(json!({ "ok": true, "attempt_id": attempt.id, "submit_reason": attempt.submit_reason })))
 }
 
+/*
+ Represents one examination attempt in the student's history.
+
+ Includes attempt status and timestamps, along with score information
+ only when the examination's result visibility rules permit disclosure.
+*/
 #[derive(Serialize)]
 struct HistoryItem {
     attempt_id: String,
@@ -221,6 +316,13 @@ struct HistoryItem {
 }
 
 /// FR-48: examination history.
+
+/*
+ Retrieves the authenticated student's examination history.
+
+ Resolves examination metadata and applies result visibility rules before
+ including score-related fields in each history item.
+*/
 pub async fn history(State(state): State<AppState>, StudentUser(me): StudentUser) -> AppResult<Json<Value>> {
     let attempts = repo::list_for_student(&state.db, &me.id).await?;
     let mut exam_ids: Vec<String> = attempts.iter().map(|a| a.exam_id.clone()).collect();
@@ -254,6 +356,13 @@ pub async fn history(State(state): State<AppState>, StudentUser(me): StudentUser
 }
 
 /// FR-47: result of one attempt.
+
+/*
+ Retrieves the result of a student's examination attempt.
+
+ Rejects attempts that are still in progress, finalizes unscored attempts,
+ and returns the result view according to the examination's visibility rules.
+*/
 pub async fn result(
     State(state): State<AppState>,
     StudentUser(me): StudentUser,
@@ -269,6 +378,13 @@ pub async fn result(
 }
 
 /// FR-49: leaderboard, visible under the same rule as results.
+
+/*
+ Returns the leaderboard for a published examination when its results
+ are visible to the student.
+
+ Includes the top entries and the authenticated student's own position.
+*/
 pub async fn leaderboard(
     State(state): State<AppState>,
     StudentUser(me): StudentUser,
@@ -286,6 +402,11 @@ pub async fn leaderboard(
     Ok(Json(json!({ "visible": true, "items": top, "me": my_row })))
 }
 
+/*
+ Represents one point in the student's examination performance trend.
+
+ Records the examination, percentage, pass status, and submission time.
+*/
 #[derive(Serialize)]
 struct TrendPoint {
     attempt_id: String,
@@ -295,6 +416,12 @@ struct TrendPoint {
     submitted_at: i64,
 }
 
+/*
+ Aggregates the student's examination performance for one subject.
+
+ Tracks correct, incorrect, and unanswered questions, along with
+ the calculated accuracy percentage.
+*/
 #[derive(Serialize)]
 struct SubjectPerformance {
     subject_id: String,
@@ -306,6 +433,13 @@ struct SubjectPerformance {
 }
 
 /// FR-50: performance analytics across all visible results.
+
+/*
+ Calculates performance analytics across the student's visible results.
+
+ Aggregates completion statistics, score trends, pass rate, time spent,
+ and subject-level accuracy without including hidden results.
+*/
 pub async fn analytics(State(state): State<AppState>, StudentUser(me): StudentUser) -> AppResult<Json<Value>> {
     let attempts = repo::list_for_student(&state.db, &me.id).await?;
     let mut exam_ids: Vec<String> = attempts.iter().map(|a| a.exam_id.clone()).collect();

@@ -1,4 +1,20 @@
-//! Categories / topics inside a subject (FR-12).
+
+/*
+============================================================================
+Category Module
+============================================================================
+
+Purpose:
+  Manages categories and topics associated with subjects.
+
+Responsibilities:
+  - Exposes category API handlers.
+  - Provides database repository operations.
+  - Registers category listing and administrative management routes.
+  - Supports category creation, renaming, and deletion.
+
+============================================================================
+*/
 
 pub mod handlers;
 pub mod repository;
@@ -9,6 +25,7 @@ use axum::{
     Router,
 };
 
+// Registers category listing and administrative category-management routes.
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/categories", get(handlers::list))

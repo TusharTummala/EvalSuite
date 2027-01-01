@@ -1,9 +1,37 @@
-//! Scoring (FR-44 .. FR-46). Pure functions: no database access, easy to test and benchmark.
+
+/*
+============================================================================
+Examination Scoring
+============================================================================
+
+Purpose:
+  Implements the examination scoring engine for FR-44 through FR-46.
+
+Responsibilities:
+  - Evaluate individual answers against the published question snapshot.
+  - Apply positive and negative marking.
+  - Calculate total scores, percentages, and pass status.
+  - Generate subject-wise performance statistics.
+  - Provide deterministic, database-independent scoring functions.
+
+Design:
+  All scoring operations are pure functions. They do not access the
+  database, making the scoring engine straightforward to test and benchmark.
+
+============================================================================
+*/
 
 use crate::api::common::round2;
 use crate::database::models::{AnswerState, SnapshotQuestion, SubjectStat};
 use std::collections::HashMap;
 
+/*
+============================================================================
+Answer Outcomes
+============================================================================
+*/
+
+// Represents the evaluation result of an individual question.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Correct,
@@ -12,6 +40,7 @@ pub enum Outcome {
 }
 
 impl Outcome {
+    // Returns the stable string representation of an answer outcome.
     pub fn as_str(&self) -> &'static str {
         match self {
             Outcome::Correct => "correct",
@@ -21,6 +50,13 @@ impl Outcome {
     }
 }
 
+/*
+============================================================================
+Scoring Result
+============================================================================
+*/
+
+// Contains the overall examination score and subject-wise performance data.
 #[derive(Clone, Debug)]
 pub struct ScoreResult {
     pub score: f64,
@@ -33,7 +69,14 @@ pub struct ScoreResult {
     pub subject_stats: Vec<SubjectStat>,
 }
 
-/// Evaluate one answer: returns the outcome and the marks awarded (negative for wrong answers).
+/*
+============================================================================
+Individual Answer Evaluation
+============================================================================
+*/
+
+// Evaluates one answer against the question snapshot.
+// Returns the outcome and marks awarded, applying negative marking for incorrect answers.
 pub fn evaluate(question: &SnapshotQuestion, answer: Option<&AnswerState>) -> (Outcome, f64) {
     match answer.and_then(|a| a.selected_option_id.as_deref()) {
         None => (Outcome::Unanswered, 0.0),
@@ -42,6 +85,14 @@ pub fn evaluate(question: &SnapshotQuestion, answer: Option<&AnswerState>) -> (O
     }
 }
 
+/*
+============================================================================
+Complete Attempt Scoring
+============================================================================
+*/
+
+// Evaluates all questions in an attempt and calculates the final scoring result.
+// Answers missing from the supplied map are treated as unanswered.
 pub fn score_attempt(
     questions: &[SnapshotQuestion],
     answers: &HashMap<String, AnswerState>,
@@ -53,6 +104,7 @@ pub fn score_attempt(
     let mut stats: Vec<SubjectStat> = Vec::new();
     let mut index: HashMap<&str, usize> = HashMap::new();
 
+    // Evaluate each question and accumulate overall and subject-level results.
     for q in questions {
         let (outcome, awarded) = evaluate(q, answers.get(&q.question_id));
         score += awarded;
@@ -88,13 +140,18 @@ pub fn score_attempt(
         }
     }
 
+    // Round subject-level marks and aggregate marks to two decimal places.
     for s in &mut stats {
         s.marks_obtained = round2(s.marks_obtained);
         s.marks_total = round2(s.marks_total);
     }
     let score = round2(score);
     let total = round2(total);
+
+    // Prevent negative scores from producing a negative percentage.
+    // An examination with zero total marks receives a percentage of zero.
     let percentage = if total > 0.0 { round2((score.max(0.0) / total) * 100.0) } else { 0.0 };
+
     ScoreResult {
         score,
         total_marks: total,
@@ -107,11 +164,18 @@ pub fn score_attempt(
     }
 }
 
+/*
+============================================================================
+Scoring Tests
+============================================================================
+*/
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::database::models::{Difficulty, QuestionKind, QuestionOption};
 
+    // Creates a representative MCQ snapshot question for scoring tests.
     fn q(id: &str, subject: &str, marks: f64, neg: f64) -> SnapshotQuestion {
         SnapshotQuestion {
             question_id: id.into(),
@@ -131,10 +195,13 @@ mod tests {
         }
     }
 
+    // Creates an answer state with the specified selected option.
     fn ans(option: Option<&str>) -> AnswerState {
         AnswerState { selected_option_id: option.map(String::from), marked_for_review: false, updated_at: 0 }
     }
 
+    // Verifies correct, incorrect, and unanswered evaluation with negative marking
+    // and checks the resulting overall and subject-level statistics.
     #[test]
     fn scores_correct_incorrect_unanswered_with_negative_marking() {
         let qs = vec![q("1", "math", 4.0, 1.0), q("2", "math", 4.0, 1.0), q("3", "phy", 2.0, 0.5), q("4", "phy", 2.0, 0.5)];
@@ -155,6 +222,8 @@ mod tests {
         assert_eq!(r.subject_stats[1].unanswered, 2);
     }
 
+    // Verifies that negative marking can reduce the raw score below zero
+    // without allowing the calculated percentage to become negative.
     #[test]
     fn percentage_never_goes_below_zero() {
         let qs = vec![q("1", "m", 1.0, 1.0)];
@@ -165,6 +234,7 @@ mod tests {
         assert_eq!(r.percentage, 0.0);
     }
 
+    // Verifies that achieving exactly the configured pass percentage is sufficient to pass.
     #[test]
     fn pass_mark_is_inclusive() {
         let qs = vec![q("1", "m", 1.0, 0.0), q("2", "m", 1.0, 0.0)];
@@ -174,6 +244,8 @@ mod tests {
         assert!(!score_attempt(&qs, &answers, 50.1).passed);
     }
 
+    // Verifies that an examination with no questions produces a zero score
+    // and a zero percentage without division by zero.
     #[test]
     fn empty_paper_scores_zero() {
         let r = score_attempt(&[], &HashMap::new(), 40.0);

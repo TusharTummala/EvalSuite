@@ -1,4 +1,24 @@
-//! Student-facing representations. They never contain the answer key while an attempt is running.
+
+/*
+ =============================================================================
+ Student-Facing Attempt and Result Views
+ =============================================================================
+
+ Defines the serialized representations returned to students during and
+ after an examination attempt.
+
+ Responsibilities:
+   - Expose examination questions in the student's assigned order.
+   - Preserve the configured option ordering for each question.
+   - Provide server time for client-side clock synchronization.
+   - Exclude correct answers and explanations from active attempt views.
+   - Apply examination result-visibility rules before exposing results.
+   - Provide score summaries and question-level review information
+     when results are available.
+   - Verify answer-key protection and result visibility through unit tests.
+
+ =============================================================================
+*/
 
 use crate::database::models::*;
 use crate::examinations::rules;
@@ -6,6 +26,12 @@ use crate::scoring::evaluate;
 use serde::Serialize;
 use std::collections::HashMap;
 
+/*
+ Represents a question as presented to a student during an examination.
+
+ Contains the question content, available options, marking configuration,
+ and subject information without exposing the correct answer or explanation.
+*/
 #[derive(Serialize, Debug)]
 pub struct ViewQuestion {
     pub question_id: String,
@@ -17,6 +43,12 @@ pub struct ViewQuestion {
     pub subject_name: String,
 }
 
+/*
+ Represents the complete in-progress examination view returned to a student.
+
+ Includes attempt metadata, the server timestamp, ordered questions,
+ and the student's saved answers without exposing the answer key.
+*/
 #[derive(Serialize, Debug)]
 pub struct AttemptView {
     pub id: String,
@@ -32,7 +64,13 @@ pub struct AttemptView {
     pub answers: HashMap<String, AnswerState>,
 }
 
-/// Build the in-progress view: questions in this attempt's order, options in this attempt's order.
+/*
+ Builds the student-facing view of an active examination attempt.
+
+ Resolves questions using the attempt's stored question order and options
+ using its stored option order, falling back to the authored option order
+ when no custom ordering is available.
+*/
 pub fn attempt_view(exam: &Exam, attempt: &Attempt, now: i64) -> AttemptView {
     let by_id: HashMap<&str, &SnapshotQuestion> = exam.snapshot.iter().map(|q| (q.question_id.as_str(), q)).collect();
     let questions = attempt
@@ -73,6 +111,12 @@ pub fn attempt_view(exam: &Exam, attempt: &Attempt, now: i64) -> AttemptView {
     }
 }
 
+/*
+ Represents an individual question in the post-examination review.
+
+ Includes the student's selected answer, correct answer, explanation,
+ evaluation outcome, awarded marks, and review status.
+*/
 #[derive(Serialize, Debug)]
 pub struct ReviewItem {
     pub question_id: String,
@@ -89,6 +133,12 @@ pub struct ReviewItem {
     pub marked_for_review: bool,
 }
 
+/*
+ Represents the overall examination performance summary.
+
+ Contains the student's score, percentage, pass status, question counts,
+ and subject-wise performance statistics.
+*/
 #[derive(Serialize, Debug)]
 pub struct Summary {
     pub score: f64,
@@ -102,6 +152,13 @@ pub struct Summary {
     pub subject_stats: Vec<SubjectStat>,
 }
 
+/*
+ Represents the complete result response returned to a student.
+
+ Includes attempt metadata and result-visibility information.
+The summary and question review are optional so unavailable results
+do not expose scoring details prematurely.
+*/
 #[derive(Serialize, Debug)]
 pub struct ResultView {
     pub attempt_id: String,
@@ -118,8 +175,13 @@ pub struct ResultView {
     pub review: Option<Vec<ReviewItem>>,
 }
 
-/// FR-47: individual result. Score and review are only included when the examination's
-/// result-visibility rule allows it for this student.
+/*
+ Builds the student-facing examination result.
+
+ Applies the examination's result-visibility policy before including
+ the score summary and question review. When results are unavailable,
+ returns an explanatory message without exposing scoring information.
+*/
 pub fn result_view(exam: &Exam, attempt: &Attempt, now: i64, student_has_submitted: bool) -> ResultView {
     let visible = rules::result_visible(exam, now, student_has_submitted);
     let message = if visible {
@@ -199,6 +261,12 @@ mod tests {
     use crate::attempts::service::build_attempt;
     use rand::{rngs::StdRng, SeedableRng};
 
+    /*
+     Creates a published examination fixture for student-view tests.
+
+     Configures a manually released result policy and a single MCQ
+     containing a correct answer and explanation for visibility checks.
+    */
     fn exam() -> Exam {
         Exam {
             id: "e".into(),
@@ -239,6 +307,10 @@ mod tests {
         }
     }
 
+    /*
+     Verifies that the in-progress attempt representation does not
+     serialize the correct answer identifier or question explanation.
+    */
     #[test]
     fn running_attempt_view_never_leaks_the_answer_key() {
         let e = exam();
@@ -248,6 +320,11 @@ mod tests {
         assert!(!json.contains("because"));
     }
 
+    /*
+     Verifies that unreleased manual results expose neither the score
+     summary nor the question review, and that releasing results makes
+     the correct answer available in the review representation.
+    */
     #[test]
     fn hidden_results_expose_nothing() {
         let e = exam();

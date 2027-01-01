@@ -1,3 +1,21 @@
+
+/*
+============================================================================
+Student Management Module
+============================================================================
+
+Purpose:
+  Provides student account management and initial administrator setup.
+
+Responsibilities:
+  - Exposes student handlers and repository operations.
+  - Registers administrative student management endpoints.
+  - Creates the initial administrator when no administrator account exists.
+  - Initializes the administrator using configured credentials.
+
+============================================================================
+*/
+
 pub mod handlers;
 pub mod repository;
 
@@ -7,6 +25,13 @@ use axum::{
     Router,
 };
 
+/*
+============================================================================
+Route Registration
+============================================================================
+*/
+
+// Builds the student management router and registers administrative endpoints.
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/admin/students", get(handlers::list).post(handlers::create))
@@ -15,15 +40,26 @@ pub fn routes() -> Router<AppState> {
         .route("/admin/students/{id}/password", post(handlers::set_password))
 }
 
-/// Create the first administrator from `ADMIN_EMAIL` / `ADMIN_PASSWORD` when none exists.
+/*
+============================================================================
+Initial Administrator Seeding
+============================================================================
+*/
+
+// Creates the initial administrator using ADMIN_EMAIL and ADMIN_PASSWORD
+// configuration when no administrator account currently exists.
 pub async fn seed_admin(
     db: &crate::database::Db,
     cfg: &crate::config::Config,
 ) -> crate::errors::AppResult<()> {
     use crate::database::{models::{Role, User}, new_id, now_ms};
+
+    // Skip initialization when at least one administrator already exists.
     if repository::count_admins(db).await? > 0 {
         return Ok(());
     }
+
+    // Build the initial administrator account using the configured credentials.
     let now = now_ms();
     let admin = User {
         id: new_id(),
@@ -37,6 +73,8 @@ pub async fn seed_admin(
         created_at: now,
         updated_at: now,
     };
+
+    // Persist the administrator and log a warning to change the initial password.
     repository::insert(db, &admin).await?;
     tracing::warn!("created initial admin account {} - change the password after first login", admin.email);
     Ok(())

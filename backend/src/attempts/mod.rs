@@ -1,4 +1,21 @@
-//! Student examination flow: start/resume, answer autosave, submit, results (FR-33 .. FR-48).
+/*
+ =============================================================================
+ Student Examination Module
+ =============================================================================
+
+ Implements the student examination workflow, including examination
+ discovery, attempt management, answer submission, and result retrieval.
+
+ Responsibilities:
+   - Expose the student examination handlers, repository, service, and view modules.
+   - Register routes for browsing published examinations and viewing instructions.
+   - Register routes for starting and resuming examination attempts.
+   - Register routes for retrieving and updating attempt state.
+   - Register routes for submitting attempts and retrieving results.
+   - Expose student examination history, leaderboards, and performance analytics.
+
+ =============================================================================
+*/
 
 pub mod handlers;
 pub mod repository;
@@ -11,6 +28,12 @@ use axum::{
     Router,
 };
 
+/*
+ Constructs the student examination router.
+
+ Registers all student-facing examination endpoints and associates each
+ route with its corresponding handler.
+*/
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/student/exams", get(handlers::list_exams))

@@ -1,6 +1,29 @@
+/*
+ =============================================================================
+ EvalSuite Backend Entry Point
+ =============================================================================
+
+ Initializes and starts the EvalSuite backend application.
+
+ Responsibilities:
+   - Load environment variables and initialize structured logging.
+   - Load application configuration and establish a MongoDB connection.
+   - Create database indexes and seed the initial administrator account.
+   - Start a background task to automatically submit expired exam attempts.
+   - Initialize shared application state and configure API routes.
+   - Bind the HTTP server and handle graceful shutdown on termination.
+
+ =============================================================================
+*/
+
 use evalsuite::{api, attempts, auth::limiter::LoginLimiter, config::Config, database::Db, users, AppState};
 use std::{sync::Arc, time::Duration};
 use tracing_subscriber::EnvFilter;
+
+/*
+ Initializes the application, its dependencies, and background services.
+ Starts the HTTP server and performs graceful shutdown when interrupted.
+*/
 
 #[tokio::main]
 async fn main() {
@@ -21,6 +44,11 @@ async fn main() {
     };
     db.ensure_indexes().await.expect("failed to create indexes");
     users::seed_admin(&db, &config).await.expect("failed to seed the admin account");
+
+    /*
+     Starts a periodic background task that identifies and submits expired
+     examination attempts, including attempts whose students have disconnected.
+    */
 
     // FR-42: auto-submit expired attempts even if the student's browser never comes back.
     let sweeper_db = db.clone();
@@ -45,3 +73,4 @@ async fn main() {
         .await
         .expect("server error");
 }
+

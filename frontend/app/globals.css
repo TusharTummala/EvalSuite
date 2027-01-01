@@ -1,5 +1,45 @@
+
+/*
+============================================================================
+EvalSuite Global Stylesheet
+============================================================================
+
+Purpose:
+  Defines the application's global styling foundation, design tokens,
+  typography, and accessibility-related visual behavior.
+
+Responsibilities:
+  - Import Tailwind CSS.
+  - Expose application design tokens through Tailwind's theme system.
+  - Define the default light-theme color palette.
+  - Apply consistent global border and body styling.
+  - Provide visible keyboard focus indicators.
+  - Respect user preferences for reduced motion.
+
+============================================================================
+*/
+
+/*
+ * Imports Tailwind CSS and makes its utility classes and theme system
+ * available throughout the application.
+ */
 @import "tailwindcss";
 
+/*
+============================================================================
+Tailwind Theme Configuration
+============================================================================
+*/
+
+/*
+ * Maps application CSS custom properties to Tailwind theme variables.
+ *
+ * These mappings allow components to use semantic utility classes
+ * such as bg-background, text-foreground, border-border, and
+ * bg-primary instead of referencing raw color values.
+ *
+ * The font-sans token defines the application's system font stack.
+ */
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -19,37 +59,67 @@
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
+/*
+============================================================================
+Root Design Tokens
+============================================================================
+*/
+
+/*
+ * Defines the default application color palette.
+ *
+ * All semantic colors are stored as CSS custom properties so that
+ * application components can share consistent visual styling.
+ */
 :root {
-  /* Base */
+  /* Base application background and foreground colors. */
   --background: #f7f8fa;
   --foreground: #0f172a;
 
-  /* Surfaces */
+  /* Card surfaces, borders, and muted interface elements. */
   --card: #ffffff;
   --border: #e2e8f0;
   --muted: #f1f5f9;
   --muted-foreground: #64748b;
 
-  /* Primary */
+  /* Primary action and interactive element colors. */
   --primary: #3730a3;
   --primary-foreground: #ffffff;
   --primary-soft: #eef2ff;
 
-  /* Semantic */
+  /* Success state colors for positive feedback and status indicators. */
   --success: #15803d;
   --success-soft: #dcfce7;
 
+  /* Danger state colors for errors and destructive actions. */
   --danger: #b91c1c;
   --danger-soft: #fee2e2;
 
+  /* Warning state colors for cautionary messages and statuses. */
   --warning: #b45309;
   --warning-soft: #fef3c7;
 }
 
+/*
+============================================================================
+Global Element Styles
+============================================================================
+*/
+
+/*
+ * Applies the shared border color to all elements and their
+ * pseudo-elements through the universal selector.
+ */
 * {
   border-color: var(--border);
 }
 
+/*
+ * Defines the default document body appearance.
+ *
+ * Uses the root background and foreground colors, applies the configured
+ * system font stack, and enables WebKit font smoothing.
+ */
 body {
   background: var(--background);
   color: var(--foreground);
@@ -57,11 +127,36 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/*
+============================================================================
+Keyboard Accessibility
+============================================================================
+*/
+
+/*
+ * Provides a visible outline for elements receiving keyboard-visible focus.
+ *
+ * Uses the primary theme color and offsets the outline from the element
+ * to make focused interactive controls easier to identify.
+ */
 :focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
 
+/*
+============================================================================
+Reduced Motion Accessibility
+============================================================================
+*/
+
+/*
+ * Reduces animation and transition durations for users who enable
+ * the operating system's reduced-motion preference.
+ *
+ * Applies to all elements and uses !important to override competing
+ * animation-duration and transition-duration declarations.
+ */
 @media (prefers-reduced-motion: reduce) {
   * {
     animation-duration: 0.01ms !important;

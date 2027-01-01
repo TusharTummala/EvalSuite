@@ -1,4 +1,20 @@
-//! Audit log: records important administrative activity and exposes it to admins.
+/*
+ =============================================================================
+ Audit Log Module
+ =============================================================================
+
+ Manages the recording and retrieval of administrative activity.
+
+ Responsibilities:
+   - Record administrative actions with actor and target information.
+   - Store additional action metadata for audit traceability.
+   - Handle audit logging failures without interrupting application requests.
+   - Provide administrators with paginated audit log access.
+   - Support filtering audit entries by action.
+   - Return audit records in reverse chronological order.
+
+ =============================================================================
+*/
 
 use super::common::{paging, Page};
 use crate::database::{collect, models::AuditLog, new_id, now_ms, Db};
@@ -12,7 +28,11 @@ use axum::{
 use mongodb::bson::doc;
 use serde::Deserialize;
 
-/// Record an audit entry. Failures are logged but never fail the user's request.
+/*
+ Records an administrative action with actor, target, and metadata details.
+ Audit logging failures are reported without interrupting the original request.
+ */
+
 pub async fn record(
     db: &Db,
     actor: &crate::database::models::User,
@@ -36,6 +56,11 @@ pub async fn record(
     }
 }
 
+/*
+ Defines the query parameters supported by the audit log listing endpoint.
+ Supports pagination and filtering by administrative action.
+ */
+
 #[derive(Deserialize)]
 pub struct AuditQuery {
     page: Option<u64>,
@@ -43,6 +68,11 @@ pub struct AuditQuery {
     action: Option<String>,
 }
 
+/*
+ Retrieves audit entries for administrators with optional action filtering.
+ Returns the newest entries first, along with pagination metadata.
+ */
+ 
 pub async fn list(
     State(state): State<AppState>,
     _admin: AdminUser,

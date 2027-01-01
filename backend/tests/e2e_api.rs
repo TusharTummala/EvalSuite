@@ -1,24 +1,65 @@
-//! End-to-end API test: drives the real router against a real MongoDB.
-//!
-//! Skipped unless `MONGODB_URI_TEST` is set, e.g.
-//!   MONGODB_URI_TEST=mongodb://localhost:27017 cargo test --test e2e_api -- --nocapture
-//! A throw-away database is created and dropped by the test.
+/*
+============================================================================
+End-to-End API Integration Tests
+============================================================================
+
+Purpose:
+  Validates EvalSuite's complete API workflows by executing requests against
+  the actual Axum router and a real MongoDB database.
+
+Functionality:
+  - Initializes an isolated test database and seeds the administrator account.
+  - Tests administrator authentication and exam configuration.
+  - Tests subject creation, question management, and exam publishing.
+  - Tests student registration, authentication, and exam participation.
+  - Validates answer submission, attempt resumption, and submission handling.
+  - Verifies scoring, result visibility, and pass/fail calculations.
+  - Tests administrator results, analytics, leaderboard, and question usage.
+  - Validates password reset and session revocation.
+  - Verifies role-based access restrictions and API response statuses.
+
+Test Scenarios:
+  - Complete administrator-to-student exam lifecycle.
+  - Published exam paper immutability.
+  - Student attempt limits and answer submission restrictions.
+  - Score calculation and result validation.
+  - Administrator-only endpoint protection.
+  - Password reset and session invalidation.
+
+Requirements:
+  - A running MongoDB instance.
+  - MONGODB_URI_TEST environment variable pointing to the test database server.
+
+Execution:
+  MONGODB_URI_TEST=mongodb://localhost:27017 cargo test --test e2e_api -- --nocapture
+
+Notes:
+  Tests are skipped when MONGODB_URI_TEST is not configured.
+  Each test creates a uniquely named temporary database and drops it
+  after successful execution.
+
+============================================================================
+*/
 
 use axum::{
     body::Body,
     http::{header, Method, Request, StatusCode},
     Router,
 };
+
+
 use evalsuite::{api, auth::limiter::LoginLimiter, config::Config, database::Db, users, AppState};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tower::ServiceExt;
 
+
 struct Client {
     app: Router,
     cookie: Option<String>,
 }
+
 
 impl Client {
     fn new(app: Router) -> Self {
@@ -46,9 +87,11 @@ impl Client {
     }
 }
 
+
 fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
+
 
 #[tokio::test]
 async fn full_exam_lifecycle() {
@@ -56,12 +99,15 @@ async fn full_exam_lifecycle() {
         eprintln!("MONGODB_URI_TEST not set - skipping end-to-end test");
         return;
     };
+
     let mut cfg = Config::for_tests();
     cfg.mongo_uri = uri;
     cfg.mongo_db = format!("evalsuite_e2e_{}", uuid_suffix());
+
     let db = Db::connect(&cfg).await.expect("mongo");
     db.ensure_indexes().await.unwrap();
     users::seed_admin(&db, &cfg).await.unwrap();
+
     let state = AppState { db: db.clone(), config: Arc::new(cfg.clone()), limiter: Arc::new(LoginLimiter::default()) };
     let app = api::router(state);
 
@@ -103,12 +149,15 @@ async fn full_exam_lifecycle() {
         )
         .await;
     assert_eq!(s, StatusCode::OK, "{exam}");
+
     let exam_id = exam["id"].as_str().unwrap().to_string();
     let (s, _) = admin.call(Method::PUT, &format!("/admin/exams/{exam_id}/paper"), Some(json!({"question_ids": question_ids}))).await;
     assert_eq!(s, StatusCode::OK);
+
     let (s, p) = admin.call(Method::POST, &format!("/admin/exams/{exam_id}/publish"), None).await;
     assert_eq!(s, StatusCode::OK, "{p}");
     assert_eq!(p["total_marks"], 6.0);
+
     // Published papers are frozen.
     let (s, _) = admin.call(Method::PUT, &format!("/admin/exams/{exam_id}/paper"), Some(json!({"question_ids": []}))).await;
     assert_eq!(s, StatusCode::CONFLICT);
@@ -119,6 +168,7 @@ async fn full_exam_lifecycle() {
         .call(Method::POST, "/auth/register", Some(json!({"name": "Sam Student", "email": "sam@example.com", "password": "Passw0rd!"})))
         .await;
     assert_eq!(s, StatusCode::OK);
+
     let (s, _) = student.call(Method::GET, "/admin/students", None).await;
     assert_eq!(s, StatusCode::FORBIDDEN, "students must not reach admin endpoints");
 
@@ -127,7 +177,9 @@ async fn full_exam_lifecycle() {
 
     let (s, started) = student.call(Method::POST, &format!("/student/exams/{exam_id}/start"), None).await;
     assert_eq!(s, StatusCode::OK, "{started}");
+
     let attempt_id = started["attempt_id"].as_str().unwrap().to_string();
+
     // Starting again resumes the same attempt (FR-43).
     let (_, again) = student.call(Method::POST, &format!("/student/exams/{exam_id}/start"), None).await;
     assert_eq!(again["attempt_id"], started["attempt_id"]);
@@ -150,20 +202,24 @@ async fn full_exam_lifecycle() {
             .await;
         assert_eq!(s, StatusCode::OK);
     }
+
     // Resuming returns the saved answers.
     let (_, resumed) = student.call(Method::GET, &format!("/student/attempts/{attempt_id}"), None).await;
     assert_eq!(resumed["attempt"]["answers"].as_object().unwrap().len(), 3);
 
     let (s, _) = student.call(Method::POST, &format!("/student/attempts/{attempt_id}/submit"), None).await;
     assert_eq!(s, StatusCode::OK);
+
     // Double submit is harmless; late answers are rejected.
     let (s, _) = student.call(Method::POST, &format!("/student/attempts/{attempt_id}/submit"), None).await;
     assert_eq!(s, StatusCode::OK);
+
     let qid = questions[0]["question_id"].as_str().unwrap();
     let (s, _) = student
         .call(Method::PUT, &format!("/student/attempts/{attempt_id}/answers/{qid}"), Some(json!({"selected_option_id": "c"})))
         .await;
     assert_eq!(s, StatusCode::CONFLICT);
+
     // No attempts left.
     let (s, _) = student.call(Method::POST, &format!("/student/exams/{exam_id}/start"), None).await;
     assert_eq!(s, StatusCode::CONFLICT);
@@ -180,24 +236,30 @@ async fn full_exam_lifecycle() {
     // --- admin sees results, analytics, leaderboard, export
     let (_, results) = admin.call(Method::GET, &format!("/admin/exams/{exam_id}/results"), None).await;
     assert_eq!(results["items"].as_array().unwrap().len(), 1);
+
     let (_, lb) = admin.call(Method::GET, &format!("/admin/exams/{exam_id}/leaderboard"), None).await;
     assert_eq!(lb["items"][0]["rank"], 1);
+
     let (_, an) = admin.call(Method::GET, &format!("/admin/exams/{exam_id}/analytics"), None).await;
     assert_eq!(an["attempts"], 1);
 
     // Question usage was tracked on publish (FR-18) and used questions cannot be hard-deleted.
     let (_, q) = admin.call(Method::GET, &format!("/admin/questions/{}", question_ids[0]), None).await;
     assert_eq!(q["question"]["usage_count"], 1);
+
     let (s, _) = admin.call(Method::DELETE, &format!("/admin/questions/{}", question_ids[0]), None).await;
     assert_eq!(s, StatusCode::CONFLICT);
 
     // --- password reset flow revokes sessions
     let (_, f) = student.call(Method::POST, "/auth/forgot-password", Some(json!({"email": "sam@example.com"}))).await;
     let token = f["reset_token"].as_str().unwrap().to_string();
+
     let (s, _) = student.call(Method::POST, "/auth/reset-password", Some(json!({"token": token, "password": "NewPassw0rd!"}))).await;
     assert_eq!(s, StatusCode::OK);
+
     let (s, _) = student.call(Method::GET, "/auth/me", None).await;
     assert_eq!(s, StatusCode::UNAUTHORIZED, "reset must revoke existing sessions");
+    
     let (s, _) = student.call(Method::POST, "/auth/login", Some(json!({"email": "sam@example.com", "password": "NewPassw0rd!"}))).await;
     assert_eq!(s, StatusCode::OK);
 
