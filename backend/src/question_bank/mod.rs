@@ -1,4 +1,19 @@
-//! Question bank (FR-09 .. FR-18).
+/*
+============================================================================
+Question Bank Module
+============================================================================
+
+Purpose:
+  Registers the question bank module and exposes its administrative routes.
+
+Responsibilities:
+  - Exposes question building, request handling, and repository modules.
+  - Registers question listing, creation, retrieval, and update endpoints.
+  - Registers question import and export endpoints.
+  - Registers question deletion, archiving, and restoration endpoints.
+
+============================================================================
+*/
 
 pub mod builder;
 pub mod handlers;
@@ -10,6 +25,13 @@ use axum::{
     Router,
 };
 
+/*
+============================================================================
+Route Registration
+============================================================================
+*/
+
+// Builds the question bank router and registers all administrative endpoints.
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/admin/questions", get(handlers::list).post(handlers::create))

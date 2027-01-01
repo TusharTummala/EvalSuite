@@ -1,4 +1,25 @@
-//! Attempt lifecycle: start / resume, submit exactly once, auto-submit, scoring.
+
+/*
+ =============================================================================
+ Attempt Lifecycle Service
+ =============================================================================
+
+ Implements the examination attempt lifecycle, including attempt creation,
+ resumption, submission, automatic finalization, and score calculation.
+
+ Responsibilities:
+   - Build attempt documents with configurable question and option ordering.
+   - Create new attempts or resume existing in-progress attempts.
+   - Enforce examination availability, eligibility, and attempt limits.
+   - Apply deadline and grace-period rules during attempt management.
+   - Finalize attempts through an atomic submission transition.
+   - Calculate and persist examination scores.
+   - Automatically submit expired attempts through a background sweeper.
+   - Recover submitted attempts whose scoring was interrupted.
+   - Verify attempt construction and ordering behavior through unit tests.
+
+ =============================================================================
+*/
 
 use super::repository as repo;
 use crate::database::{
@@ -12,10 +33,20 @@ use rand::seq::SliceRandom;
 use rand::Rng;
 use std::collections::HashMap;
 
-/// Clock-skew / network grace for requests that arrive right at the deadline.
+/*
+ Maximum grace period for requests arriving near an examination deadline.
+
+ Allows a short interval for clock skew and network latency when processing
+ requests submitted around the deadline.
+*/
 pub const GRACE_MS: i64 = 5_000;
 
-/// Create the attempt document: shuffled question order and option orders (FR-23, FR-24).
+/*
+ Constructs a new examination attempt.
+
+ Generates the question order and per-question option orders according
+ to the examination's shuffle settings, then initializes the attempt state.
+*/
 pub fn build_attempt<R: Rng + ?Sized>(exam: &Exam, student_id: &str, attempt_no: i64, now: i64, rng: &mut R) -> Attempt {
     let mut order: Vec<String> = exam.snapshot.iter().map(|q| q.question_id.clone()).collect();
     if exam.shuffle_questions {
@@ -56,7 +87,13 @@ pub fn build_attempt<R: Rng + ?Sized>(exam: &Exam, student_id: &str, attempt_no:
     }
 }
 
-/// Start a new attempt, or resume the active one (FR-35, FR-43). Returns `(attempt, resumed)`.
+/*
+ Starts a new examination attempt or resumes an existing active attempt.
+
+ Validates publication status, student eligibility, examination timing,
+ and attempt limits. Handles concurrent attempt creation by retrieving
+ the active attempt when another request wins the insertion race.
+*/
 pub async fn start(db: &Db, exam: &Exam, student_id: &str) -> AppResult<(Attempt, bool)> {
     if exam.status != ExamStatus::Published {
         return Err(AppError::conflict("this examination is not available"));
@@ -100,8 +137,13 @@ pub async fn start(db: &Db, exam: &Exam, student_id: &str) -> AppResult<(Attempt
     }
 }
 
-/// Submit an attempt (idempotent). Whichever caller wins the atomic transition scores it; every
-/// other caller (second click, auto-submit sweeper, ...) just receives the stored result.
+/*
+ Finalizes an examination attempt and ensures that scoring is completed.
+
+ Uses an atomic state transition so only one caller initiates submission.
+ Subsequent callers retrieve the stored result or complete scoring if
+ the earlier submission was interrupted before the score was persisted.
+*/
 pub async fn finalize(db: &Db, attempt_id: &str) -> AppResult<Attempt> {
     let attempt = repo::find_by_id(db, attempt_id).await?.ok_or_else(|| AppError::not_found("attempt"))?;
     if attempt.status == AttemptStatus::InProgress {
@@ -124,6 +166,12 @@ pub async fn finalize(db: &Db, attempt_id: &str) -> AppResult<Attempt> {
     }
 }
 
+/*
+ Calculates and persists the score for a submitted examination attempt.
+
+ Loads the examination snapshot, evaluates the student's saved answers,
+ stores the resulting score and statistics, and retrieves the updated attempt.
+*/
 async fn score_and_store(db: &Db, attempt: Attempt) -> AppResult<Attempt> {
     let exam = exam_repo::find_by_id(db, &attempt.exam_id)
         .await?
@@ -133,8 +181,13 @@ async fn score_and_store(db: &Db, attempt: Attempt) -> AppResult<Attempt> {
     repo::find_by_id(db, &attempt.id).await?.ok_or_else(|| AppError::not_found("attempt"))
 }
 
-/// Background job (FR-42): auto-submit expired attempts and finish any scoring that was
-/// interrupted (e.g. by a server restart between submit and score).
+/*
+ Background job for automatic submission and scoring recovery.
+
+ Finalizes expired in-progress attempts and processes submitted attempts
+ that remain unscored, allowing recovery after interrupted processing.
+ Logs individual failures without stopping the remaining batch operations.
+*/
 pub async fn sweep(db: &Db) {
     match repo::find_expired(db, now_ms(), 200).await {
         Ok(list) => {
@@ -165,6 +218,12 @@ mod tests {
     use rand::rngs::StdRng;
     use rand::SeedableRng;
 
+    /*
+     Builds a published examination fixture for attempt lifecycle tests.
+
+     Creates a snapshot containing one True/False question and multiple
+     MCQs, with configurable question and option shuffling.
+    */
     fn exam(shuffle_q: bool, shuffle_o: bool) -> Exam {
         let snapshot: Vec<SnapshotQuestion> = (0..20)
             .map(|i| SnapshotQuestion {
@@ -215,6 +274,11 @@ mod tests {
         }
     }
 
+    /*
+     Verifies that every examination question appears exactly once
+     in the generated attempt order and that each question retains
+     all of its original options.
+    */
     #[test]
     fn attempt_contains_every_question_exactly_once() {
         let e = exam(true, true);
@@ -234,6 +298,10 @@ mod tests {
         }
     }
 
+    /*
+     Verifies that True/False options retain their authored order
+     even when option shuffling is enabled.
+    */
     #[test]
     fn true_false_options_never_shuffle() {
         let e = exam(true, true);
@@ -243,6 +311,10 @@ mod tests {
         }
     }
 
+    /*
+     Verifies that disabling both shuffle settings preserves the
+     original question order and the authored MCQ option order.
+    */
     #[test]
     fn no_shuffle_keeps_authored_order() {
         let e = exam(false, false);
@@ -252,6 +324,12 @@ mod tests {
         assert_eq!(a.option_orders["q1"], vec!["a", "b", "c", "d"]);
     }
 
+    /*
+     Verifies that an attempt deadline never exceeds the examination end time.
+
+     Also verifies that the configured examination duration determines
+     the deadline when the examination remains open for longer.
+    */
     #[test]
     fn deadline_is_capped_by_exam_end() {
         let mut e = exam(false, false);

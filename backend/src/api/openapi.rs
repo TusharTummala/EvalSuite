@@ -1,11 +1,30 @@
-//! OpenAPI 3 description generated from a single route table.
-//!
-//! The same table is mirrored in `docs/api.md`. Request/response bodies are summarised in the
-//! description column; field-level schemas live next to the handlers' request structs.
+/*
+ =============================================================================
+ OpenAPI Specification
+ =============================================================================
+
+ Generates the OpenAPI 3.0.3 specification for the EvalSuite REST API from
+ a centralized route table.
+
+ Responsibilities:
+   - Maintain the API route metadata, including methods, paths, tags, and access levels.
+   - Generate OpenAPI path parameters and operation definitions.
+   - Document standard HTTP responses and request body schemas.
+   - Configure cookie-based authentication for protected endpoints.
+   - Expose API metadata, server configuration, and security schemes.
+   - Verify that the generated specification includes registered routes.
+
+ =============================================================================
+*/
 
 use serde_json::{json, Map, Value};
 
-/// (method, path, tag, access, summary)
+/*
+ Defines the API route table.
+
+ Each entry contains the HTTP method, route path, documentation tag,
+ access requirement, and operation summary.
+*/
 pub const ROUTES: &[(&str, &str, &str, &str, &str)] = &[
     ("get", "/health", "System", "public", "Health check"),
     // Auth
@@ -75,6 +94,12 @@ pub const ROUTES: &[(&str, &str, &str, &str, &str)] = &[
     ("get", "/student/analytics", "Student", "student", "My performance analytics"),
 ];
 
+/*
+ Generates the OpenAPI specification from the centralized route table.
+
+ Builds path parameters, operation metadata, standard responses, request
+ body definitions, and cookie-based security requirements.
+*/
 pub fn spec() -> Value {
     let mut paths: Map<String, Value> = Map::new();
     for (method, path, tag, access, summary) in ROUTES {
@@ -130,6 +155,10 @@ pub fn spec() -> Value {
 mod tests {
     use super::*;
 
+    /*
+     Verifies that the generated OpenAPI specification contains registered
+     routes and exposes the expected operation metadata.
+    */
     #[test]
     fn spec_lists_every_route() {
         let s = spec();

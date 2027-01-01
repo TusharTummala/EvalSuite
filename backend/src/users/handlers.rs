@@ -1,4 +1,23 @@
-//! FR-07: administrators manage student accounts.
+
+/*
+============================================================================
+Student Administration Handlers
+============================================================================
+
+Purpose:
+  Implements administrator-managed student account operations for FR-07.
+
+Responsibilities:
+  - List and retrieve student accounts.
+  - Provide active student options for examination eligibility configuration.
+  - Create student accounts with validated credentials.
+  - Update student details and account activation status.
+  - Revoke sessions when accounts are deactivated.
+  - Reset student passwords and revoke existing sessions.
+  - Record administrative operations in the audit log.
+
+============================================================================
+*/
 
 use super::repository as repo;
 use crate::api::audit;
@@ -19,6 +38,13 @@ use mongodb::bson::doc;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+/*
+============================================================================
+Student Listing
+============================================================================
+*/
+
+// Defines optional filters and pagination parameters for the student listing.
 #[derive(Deserialize)]
 pub struct ListQuery {
     search: Option<String>,
@@ -27,6 +53,8 @@ pub struct ListQuery {
     limit: Option<u64>,
 }
 
+// Returns a paginated list of students with optional search and activation filters.
+// Converts database user records into public representations.
 pub async fn list(
     State(state): State<AppState>,
     _admin: AdminUser,
@@ -37,7 +65,13 @@ pub async fn list(
     Ok(Json(Page { items: users.iter().map(UserPublic::from).collect(), total, page, limit }))
 }
 
-/// Compact list of every active student, used by the exam eligibility picker.
+/*
+============================================================================
+Student Eligibility Options
+============================================================================
+*/
+
+// Returns a compact list of all active students for examination eligibility selection.
 pub async fn options(State(state): State<AppState>, _admin: AdminUser) -> AppResult<Json<Value>> {
     let users = repo::all_active_students(&state.db).await?;
     let items: Vec<Value> =
@@ -45,6 +79,14 @@ pub async fn options(State(state): State<AppState>, _admin: AdminUser) -> AppRes
     Ok(Json(json!({ "items": items })))
 }
 
+/*
+============================================================================
+Student Retrieval
+============================================================================
+*/
+
+// Retrieves a student by ID and returns only their public account information.
+// Accounts belonging to other roles are treated as not found.
 pub async fn get(
     State(state): State<AppState>,
     _admin: AdminUser,
@@ -54,6 +96,13 @@ pub async fn get(
     user.as_ref().map(|u| Json(UserPublic::from(u))).ok_or_else(|| AppError::not_found("student"))
 }
 
+/*
+============================================================================
+Student Creation
+============================================================================
+*/
+
+// Defines the required fields for administrator-created student accounts.
 #[derive(Deserialize)]
 pub struct CreateStudent {
     name: String,
@@ -61,6 +110,8 @@ pub struct CreateStudent {
     password: String,
 }
 
+// Creates a student account after validating the name, email, and password.
+// Hashes the password before persistence and records the creation in the audit log.
 pub async fn create(
     State(state): State<AppState>,
     AdminUser(admin): AdminUser,
@@ -91,6 +142,13 @@ pub async fn create(
     Ok(Json(UserPublic::from(&user)))
 }
 
+/*
+============================================================================
+Student Updates
+============================================================================
+*/
+
+// Defines optional fields that administrators can modify on a student account.
 #[derive(Deserialize)]
 pub struct UpdateStudent {
     name: Option<String>,
@@ -98,6 +156,8 @@ pub struct UpdateStudent {
     active: Option<bool>,
 }
 
+// Updates the supplied student account fields after validating provided values.
+// Revokes all existing sessions when the account is deactivated.
 pub async fn update(
     State(state): State<AppState>,
     AdminUser(admin): AdminUser,
@@ -145,12 +205,20 @@ pub async fn update(
     Ok(Json(UserPublic::from(&updated)))
 }
 
+/*
+============================================================================
+Student Password Management
+============================================================================
+*/
+
+// Defines the password payload used when an administrator resets a student password.
 #[derive(Deserialize)]
 pub struct SetPassword {
     password: String,
 }
 
-/// Admin sets a new password for a student and signs them out everywhere.
+// Replaces a student's password after validating and hashing the new value.
+// Revokes all existing sessions so the student must authenticate again.
 pub async fn set_password(
     State(state): State<AppState>,
     AdminUser(admin): AdminUser,

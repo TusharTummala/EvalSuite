@@ -1,3 +1,27 @@
+
+/*
+============================================================================
+Category API Handlers
+============================================================================
+
+Purpose:
+  Provides API handlers for managing categories within subjects.
+
+Responsibilities:
+  - Lists categories, optionally filtered by subject.
+  - Creates categories associated with existing subjects.
+  - Validates category names and prevents duplicate names within a subject.
+  - Renames existing categories.
+  - Prevents deletion of categories that still contain questions.
+  - Records administrative category operations in the audit log.
+
+Authorization:
+  - Authenticated users can list categories.
+  - Administrative privileges are required to create, update, and delete categories.
+
+============================================================================
+*/
+
 use super::repository as repo;
 use crate::api::audit;
 use crate::api::common::{check_len, ApiJson};
@@ -14,11 +38,14 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+// Query parameters supported by the category listing endpoint.
 #[derive(Deserialize)]
 pub struct ListQuery {
     subject_id: Option<String>,
 }
 
+// Returns categories, optionally restricted to a specific subject.
+// Requires authentication.
 pub async fn list(
     State(state): State<AppState>,
     _auth: AuthUser,
@@ -27,12 +54,16 @@ pub async fn list(
     Ok(Json(json!({ "items": repo::list(&state.db, q.subject_id.as_deref()).await? })))
 }
 
+// Request payload for creating a category under a subject.
 #[derive(Deserialize)]
 pub struct CreateCategory {
     subject_id: String,
     name: String,
 }
 
+// Creates a category after validating its name and verifying that the
+// associated subject exists and does not already contain a category with that name.
+// Records the successful operation in the administrative audit log.
 pub async fn create(
     State(state): State<AppState>,
     AdminUser(admin): AdminUser,
@@ -55,11 +86,15 @@ pub async fn create(
     Ok(Json(category))
 }
 
+// Request payload for renaming an existing category.
 #[derive(Deserialize)]
 pub struct RenameCategory {
     name: String,
 }
 
+// Updates a category name after validating the input and checking for
+// case-insensitive name conflicts within the category's subject.
+// Records the update and returns the refreshed category.
 pub async fn update(
     State(state): State<AppState>,
     AdminUser(admin): AdminUser,
@@ -79,6 +114,8 @@ pub async fn update(
     Ok(Json(updated))
 }
 
+// Deletes a category only when it exists and has no associated questions.
+// Records the successful deletion in the administrative audit log.
 pub async fn delete(
     State(state): State<AppState>,
     AdminUser(admin): AdminUser,

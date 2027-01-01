@@ -1,4 +1,24 @@
-//! HTTP layer: router assembly, health check, admin dashboard and API documentation.
+
+/*
+ =============================================================================
+ API Module
+ =============================================================================
+
+ Implements the HTTP layer of the EvalSuite backend and assembles the
+ application routes, middleware, and API documentation endpoints.
+
+ Responsibilities:
+   - Assemble and configure the application API router.
+   - Register routes for authentication, users, subjects, and categories.
+   - Register question bank, examination, and attempt management routes.
+   - Expose a health check endpoint for service availability monitoring.
+   - Provide administrator dashboard statistics and recent examination activity.
+   - Serve the OpenAPI specification and Swagger UI documentation.
+   - Configure CORS, origin validation, security headers, and HTTP tracing.
+   - Enforce administrator authorization for protected endpoints.
+
+ =============================================================================
+*/
 
 pub mod audit;
 pub mod common;
@@ -21,6 +41,10 @@ use axum::{
 use serde_json::{json, Value};
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
 
+/*
+ Constructs the application router and registers all API endpoints.
+ Configures shared application state, security middleware, CORS, and request tracing.
+*/
 pub fn router(state: AppState) -> Router {
     let api = Router::new()
         .route("/health", get(health))
@@ -59,14 +83,24 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
+/*
+ Returns the backend health status, service identifier, and application version.
+*/
 async fn health() -> Json<Value> {
     Json(json!({ "status": "ok", "service": "evalsuite-backend", "version": env!("CARGO_PKG_VERSION") }))
 }
 
+/*
+ Returns the generated OpenAPI specification as a JSON response.
+*/
 async fn openapi_json() -> Json<Value> {
     Json(openapi::spec())
 }
 
+/*
+ Serves the Swagger UI interface for interactive API documentation.
+ Loads the OpenAPI specification and enables credential-based requests.
+*/
 async fn swagger_ui() -> Html<&'static str> {
     Html(
         r##"<!doctype html>
@@ -87,7 +121,10 @@ async fn swagger_ui() -> Html<&'static str> {
     )
 }
 
-/// Headline numbers for the admin dashboard.
+/*
+ Retrieves aggregated examination statistics and recent submitted attempts.
+ Requires administrator authorization to access dashboard information.
+*/
 async fn dashboard(axum::extract::State(state): axum::extract::State<AppState>, _admin: AdminUser) -> AppResult<Json<Value>> {
     let db = &state.db;
     let recent = attempts_repo::recent_submitted(db, 8).await?;

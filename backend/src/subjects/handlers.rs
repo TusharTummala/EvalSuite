@@ -1,3 +1,23 @@
+
+/*
+============================================================================
+Subject Handlers
+============================================================================
+
+Purpose:
+  Implements the API handlers for subject management.
+
+Responsibilities:
+  - List subjects for authenticated users.
+  - Create and update subjects with input validation.
+  - Prevent duplicate subject names.
+  - Prevent deletion of subjects that still contain questions.
+  - Delete associated categories when a subject is removed.
+  - Record administrative operations in the audit log.
+
+============================================================================
+*/
+
 use super::repository as repo;
 use crate::api::audit;
 use crate::api::common::{check_len, ApiJson};
@@ -15,16 +35,38 @@ use mongodb::bson::doc;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+/*
+============================================================================
+Subject Listing
+============================================================================
+*/
+
+// Returns all subjects to an authenticated user.
 pub async fn list(State(state): State<AppState>, _auth: AuthUser) -> AppResult<Json<Value>> {
     Ok(Json(json!({ "items": repo::list(&state.db).await? })))
 }
 
+/*
+============================================================================
+Subject Input
+============================================================================
+*/
+
+// Defines the request payload accepted when creating or updating a subject.
 #[derive(Deserialize)]
 pub struct SubjectInput {
     name: String,
     description: Option<String>,
 }
 
+/*
+============================================================================
+Subject Creation
+============================================================================
+*/
+
+// Creates a subject after validating its name and checking for duplicates.
+// Records the successful creation in the administrative audit log.
 pub async fn create(
     State(state): State<AppState>,
     AdminUser(admin): AdminUser,
@@ -45,6 +87,14 @@ pub async fn create(
     Ok(Json(subject))
 }
 
+/*
+============================================================================
+Subject Updates
+============================================================================
+*/
+
+// Updates an existing subject after validating the new name.
+// Rejects names already assigned to a different subject and records the update.
 pub async fn update(
     State(state): State<AppState>,
     AdminUser(admin): AdminUser,
@@ -69,6 +119,14 @@ pub async fn update(
     Ok(Json(updated))
 }
 
+/*
+============================================================================
+Subject Deletion
+============================================================================
+*/
+
+// Deletes a subject only when it has no associated questions.
+// Removes its associated categories before deleting the subject itself.
 pub async fn delete(
     State(state): State<AppState>,
     AdminUser(admin): AdminUser,

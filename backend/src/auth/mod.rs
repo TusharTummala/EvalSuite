@@ -1,4 +1,20 @@
-//! Authentication: registration, login/logout, sessions, profile and password management.
+/*
+============================================================================
+Authentication Module
+============================================================================
+
+Purpose:
+  Provides authentication and account-management functionality.
+
+Responsibilities:
+  - Exposes registration, login, and logout handlers.
+  - Manages authentication sessions and session cookies.
+  - Provides password management and recovery functionality.
+  - Applies login rate limiting.
+  - Registers authentication and profile-management API routes.
+
+============================================================================
+*/
 
 pub mod handlers;
 pub mod limiter;
@@ -11,8 +27,10 @@ use axum::{
     Router,
 };
 
+// Name of the cookie used to identify an authenticated user session.
 pub const SESSION_COOKIE: &str = "evalsuite_session";
 
+// Registers all authentication, session, and account-management API routes.
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/auth/register", post(handlers::register))

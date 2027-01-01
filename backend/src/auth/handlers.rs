@@ -1,3 +1,25 @@
+
+/*
+ =============================================================================
+ Authentication and Account Management Handlers
+ =============================================================================
+
+ Implements the HTTP handlers responsible for authentication, session
+ management, student registration, profile updates, and password recovery.
+
+ Responsibilities:
+   - Register new student accounts and establish authenticated sessions.
+   - Authenticate administrators and students using their credentials.
+   - Manage session cookies and session revocation.
+   - Expose the authenticated user's public account information.
+   - Update user profile information and account passwords.
+   - Support password recovery through time-limited reset tokens.
+   - Prevent account enumeration during password recovery.
+   - Revoke existing sessions after password changes and resets.
+
+ =============================================================================
+*/
+
 use super::{password, session, SESSION_COOKIE};
 use crate::api::common::{check_email, check_len, check_password, normalize_email, ApiJson};
 use crate::database::{
@@ -15,6 +37,12 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+/*
+ Builds the session cookie returned after successful authentication.
+
+ Configures the cookie with HTTP-only access, the configured secure flag,
+ SameSite protection, root-path availability, and the configured lifetime.
+*/
 fn session_cookie(state: &AppState, token: String) -> Cookie<'static> {
     Cookie::build((SESSION_COOKIE, token))
         .http_only(true)
@@ -25,10 +53,19 @@ fn session_cookie(state: &AppState, token: String) -> Cookie<'static> {
         .build()
 }
 
+/*
+ Extracts the User-Agent header from an incoming request.
+
+ Returns an empty string when the header is missing or cannot be converted
+ into a valid UTF-8 string.
+*/
 fn user_agent(headers: &HeaderMap) -> String {
     headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("").to_string()
 }
 
+/*
+ Represents the payload required for student self-registration.
+*/
 #[derive(Deserialize)]
 pub struct RegisterRequest {
     name: String,
@@ -36,7 +73,12 @@ pub struct RegisterRequest {
     password: String,
 }
 
-/// FR-02: student self-registration (signs the new student in).
+/*
+ Registers a new student account and immediately authenticates the student.
+
+ Validates the supplied profile and credentials, creates the user record,
+ establishes a server-side session, and returns the public user representation.
+*/
 pub async fn register(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -68,13 +110,22 @@ pub async fn register(
     Ok((jar.add(session_cookie(&state, token)), Json(json!({ "user": UserPublic::from(&user) }))))
 }
 
+/*
+ Represents the credentials required for user authentication.
+*/
 #[derive(Deserialize)]
 pub struct LoginRequest {
     email: String,
     password: String,
 }
 
-/// FR-01 / FR-03: admin and student login.
+/*
+ Authenticates an administrator or student and establishes a session.
+
+ Applies login throttling, verifies credentials, checks account status,
+ and records failed authentication attempts. Uses dummy password verification
+ when the email does not match an account to reduce timing-based enumeration.
+*/
 pub async fn login(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -107,6 +158,12 @@ pub async fn login(
     Ok((jar.add(session_cookie(&state, token)), Json(json!({ "user": UserPublic::from(&user) }))))
 }
 
+/*
+ Logs out the current session and removes its authentication cookie.
+
+ Revokes the server-side session when a session cookie is present,
+ then returns a cookie-removal response.
+*/
 pub async fn logout(State(state): State<AppState>, jar: CookieJar) -> AppResult<(CookieJar, Json<Value>)> {
     if let Some(c) = jar.get(SESSION_COOKIE) {
         session::revoke(&state.db, &session::hash_token(c.value())).await?;
@@ -115,16 +172,30 @@ pub async fn logout(State(state): State<AppState>, jar: CookieJar) -> AppResult<
     Ok((jar.remove(removal), Json(json!({ "ok": true }))))
 }
 
+/*
+ Returns the public representation of the currently authenticated user.
+
+ Uses the authenticated user supplied by the authentication middleware
+ and excludes private account fields from the response.
+*/
 pub async fn me(auth: AuthUser) -> Json<Value> {
     Json(json!({ "user": UserPublic::from(&auth.user) }))
 }
 
+/*
+ Represents the payload used to update a user's profile name.
+*/
 #[derive(Deserialize)]
 pub struct ProfileRequest {
     name: String,
 }
 
-/// FR-08: update profile.
+/*
+ Updates the authenticated user's profile information.
+
+ Validates the new name, persists the change, and retrieves the updated
+ user record for the response.
+*/
 pub async fn update_profile(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -136,13 +207,22 @@ pub async fn update_profile(
     Ok(Json(json!({ "user": UserPublic::from(&user) })))
 }
 
+/*
+ Represents the current and replacement passwords for a password change.
+*/
 #[derive(Deserialize)]
 pub struct ChangePasswordRequest {
     current_password: String,
     new_password: String,
 }
 
-/// FR-08: change password. All other sessions are revoked.
+/*
+ Changes the authenticated user's password and revokes other sessions.
+
+ Verifies the current password, validates and hashes the replacement,
+ persists the new password hash, and revokes every session except
+ the session used to perform the password change.
+*/
 pub async fn change_password(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -158,26 +238,43 @@ pub async fn change_password(
     Ok(Json(json!({ "ok": true, "revoked_sessions": revoked })))
 }
 
-/// Session revocation: sign out everywhere else.
+/*
+ Revokes every session belonging to the authenticated user except
+ the current session, allowing the user to sign out from other devices.
+*/
 pub async fn revoke_all_sessions(State(state): State<AppState>, auth: AuthUser) -> AppResult<Json<Value>> {
     let revoked = session::revoke_all(&state.db, &auth.user.id, Some(&auth.session_id)).await?;
     Ok(Json(json!({ "ok": true, "revoked_sessions": revoked })))
 }
 
+/*
+ Represents the email address submitted for password recovery.
+*/
 #[derive(Deserialize)]
 pub struct ForgotRequest {
     email: String,
 }
 
+/*
+ Produces a SHA-256 hexadecimal digest of a password-reset token.
+
+ Stores only the digest so the original reset token does not need
+ to be persisted in the user record.
+*/
 fn hash_reset_token(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
 }
 
-/// FR-05 (part 1): issue a single-use reset token valid for 30 minutes.
-///
-/// There is no e-mail service in this project, so the token is written to the server log and
-/// (when `EXPOSE_RESET_TOKEN=true`, the development default) returned in the response.
-/// The response is identical for unknown e-mails to avoid account enumeration.
+/*
+ Issues a single-use password-reset token with a 30-minute validity period.
+
+ Generates a cryptographically random token, stores its hash and expiration,
+ and optionally exposes the original token through server logging and the
+ response when the development configuration enables token exposure.
+
+ Returns the same response structure for existing and unknown email addresses
+ to reduce the risk of account enumeration.
+*/
 pub async fn forgot_password(
     State(state): State<AppState>,
     ApiJson(req): ApiJson<ForgotRequest>,
@@ -203,13 +300,22 @@ pub async fn forgot_password(
     })))
 }
 
+/*
+ Represents the reset token and replacement password submitted
+ when completing password recovery.
+*/
 #[derive(Deserialize)]
 pub struct ResetRequest {
     token: String,
     password: String,
 }
 
-/// FR-05 (part 2): set a new password using a reset token. Revokes every session.
+/*
+ Resets a user's password using a valid, unexpired reset token.
+
+ Validates the replacement password, resolves the account using the token
+ hash, updates the password hash, and revokes all existing sessions.
+*/
 pub async fn reset_password(
     State(state): State<AppState>,
     ApiJson(req): ApiJson<ResetRequest>,

@@ -1,4 +1,21 @@
-//! Examination analytics for administrators (FR-50): score statistics and per-question accuracy.
+
+/*
+============================================================================
+Examination Analytics
+============================================================================
+
+Computes examination-level statistics and per-question performance metrics
+for administrative reporting (FR-50).
+
+Responsibilities:
+  - Summarize attempt and unique student counts.
+  - Calculate average, highest, and lowest examination percentages.
+  - Calculate the pass rate and average completion time.
+  - Group examination scores into percentage ranges.
+  - Measure correct, incorrect, and unanswered responses per question.
+
+============================================================================
+*/
 
 use crate::api::common::round2;
 use crate::database::models::{Attempt, Exam};
@@ -6,12 +23,14 @@ use crate::scoring::{evaluate, Outcome};
 use serde::Serialize;
 use std::collections::HashSet;
 
+/* Represents the number of examination attempts within a percentage range. */
 #[derive(Serialize, Debug)]
 pub struct Bucket {
     pub range: String,
     pub count: usize,
 }
 
+/* Stores response counts and accuracy metrics for an individual question. */
 #[derive(Serialize, Debug)]
 pub struct QuestionStat {
     pub question_id: String,
@@ -20,10 +39,12 @@ pub struct QuestionStat {
     pub correct: usize,
     pub incorrect: usize,
     pub unanswered: usize,
-    /// Percentage of attempts that answered this question correctly.
+
+    /* Percentage of attempts that answered this question correctly. */
     pub accuracy: f64,
 }
 
+/* Contains aggregated examination performance and question-level statistics. */
 #[derive(Serialize, Debug)]
 pub struct ExamAnalytics {
     pub attempts: usize,
@@ -37,26 +58,34 @@ pub struct ExamAnalytics {
     pub questions: Vec<QuestionStat>,
 }
 
+/* Computes aggregate examination analytics from the published exam snapshot and its attempts. */
 pub fn compute(exam: &Exam, attempts: &[Attempt]) -> ExamAnalytics {
+    /* Count attempts and identify the distinct students represented in them. */
     let n = attempts.len();
     let students: HashSet<&str> = attempts.iter().map(|a| a.student_id.as_str()).collect();
 
+    /* Initialize ten score ranges covering percentages from 0 through 100. */
     let mut distribution: Vec<Bucket> = (0..10)
         .map(|i| Bucket {
             range: if i == 9 { "90-100".into() } else { format!("{}-{}", i * 10, i * 10 + 9) },
             count: 0,
         })
         .collect();
+
+    /* Assign each attempt to its corresponding percentage range. */
     for a in attempts {
         let idx = ((a.percentage / 10.0).floor() as usize).min(9);
         distribution[idx].count += 1;
     }
 
+    /* Calculate response counts and accuracy for every question in the exam snapshot. */
     let questions = exam
         .snapshot
         .iter()
         .map(|q| {
             let (mut c, mut w, mut u) = (0usize, 0usize, 0usize);
+
+            /* Evaluate each attempt's response against the question's scoring rules. */
             for a in attempts {
                 match evaluate(q, a.answers.get(&q.question_id)).0 {
                     Outcome::Correct => c += 1,
@@ -64,6 +93,7 @@ pub fn compute(exam: &Exam, attempts: &[Attempt]) -> ExamAnalytics {
                     Outcome::Unanswered => u += 1,
                 }
             }
+
             QuestionStat {
                 question_id: q.question_id.clone(),
                 text: q.text.clone(),
@@ -76,7 +106,10 @@ pub fn compute(exam: &Exam, attempts: &[Attempt]) -> ExamAnalytics {
         })
         .collect();
 
+    /* Use a nonzero denominator for aggregate calculations when attempts are empty. */
     let nf = n.max(1) as f64;
+
+    /* Assemble the final analytics response, handling empty attempt collections explicitly. */
     ExamAnalytics {
         attempts: n,
         students: students.len(),

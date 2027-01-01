@@ -1,16 +1,41 @@
-//! Persistent data models (one struct per MongoDB collection).
-//!
-//! Every document carries a stable string `id` (UUID v4) that is independent of MongoDB's
-//! internal `_id`. All timestamps are stored as epoch milliseconds (`i64`) so they sort and
-//! serialise identically in BSON and JSON. The single exception is `Session::expires_at`,
-//! which is a BSON date so that MongoDB's TTL index can expire sessions automatically.
+
+/*
+============================================================================
+Persistent Database Models
+============================================================================
+
+Purpose:
+  Defines the data structures serialized to and deserialized from MongoDB.
+
+Responsibilities:
+  - Defines user accounts and public user representations.
+  - Models subjects, categories, and questions.
+  - Defines examination configuration and published question snapshots.
+  - Models student attempts, answers, and scoring statistics.
+  - Defines authentication sessions and administrative audit records.
+
+Data Conventions:
+  - Every document carries a stable string ID independent of MongoDB's internal _id.
+  - Document IDs are generated using UUID version 4.
+  - Timestamps are stored as Unix epoch milliseconds (i64), except session
+    expiration timestamps, which use BSON DateTime for MongoDB TTL indexing.
+  - Serde attributes define serialization names and backward-compatible defaults.
+
+============================================================================
+*/
 
 use mongodb::bson::DateTime as BsonDateTime;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-// ---------------------------------------------------------------- users
+/*
+============================================================================
+Users
+============================================================================
+*/
 
+// Defines the roles supported by the application.
+// Serialized as lowercase strings.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
@@ -18,6 +43,9 @@ pub enum Role {
     Student,
 }
 
+// Stores an application's user account and authentication information.
+// Password hashes and password-reset fields are internal and must not be
+// exposed directly through public API responses.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct User {
     pub id: String,
@@ -34,7 +62,8 @@ pub struct User {
     pub updated_at: i64,
 }
 
-/// A user as exposed through the API (never includes secrets).
+// Represents the user information safe to expose through the API.
+// Deliberately excludes password hashes and password-reset credentials.
 #[derive(Serialize, Clone, Debug)]
 pub struct UserPublic {
     pub id: String,
@@ -45,6 +74,7 @@ pub struct UserPublic {
     pub created_at: i64,
 }
 
+// Converts an internal user record into its public representation.
 impl From<&User> for UserPublic {
     fn from(u: &User) -> Self {
         UserPublic {
@@ -58,8 +88,13 @@ impl From<&User> for UserPublic {
     }
 }
 
-// ------------------------------------------------- subjects & categories
+/*
+============================================================================
+Subjects and Categories
+============================================================================
+*/
 
+// Represents a subject that groups related examination questions.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Subject {
     pub id: String,
@@ -69,6 +104,7 @@ pub struct Subject {
     pub created_at: i64,
 }
 
+// Represents a category used to organize questions within a subject.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Category {
     pub id: String,
@@ -77,8 +113,14 @@ pub struct Category {
     pub created_at: i64,
 }
 
-// ------------------------------------------------------------ questions
+/*
+============================================================================
+Questions
+============================================================================
+*/
 
+// Defines the supported question formats.
+// Serialized using snake_case names.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum QuestionKind {
@@ -86,6 +128,8 @@ pub enum QuestionKind {
     TrueFalse,
 }
 
+// Defines the difficulty levels available for questions.
+// Serialized as lowercase strings.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum Difficulty {
@@ -95,6 +139,7 @@ pub enum Difficulty {
 }
 
 impl Difficulty {
+    // Returns the lowercase string representation of the difficulty level.
     pub fn as_str(&self) -> &'static str {
         match self {
             Difficulty::Easy => "easy",
@@ -104,12 +149,15 @@ impl Difficulty {
     }
 }
 
+// Represents an individual answer option belonging to a question.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct QuestionOption {
     pub id: String,
     pub text: String,
 }
 
+// Stores a question, its answer options, scoring configuration,
+// classification, and associated metadata.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Question {
     pub id: String,
@@ -133,8 +181,14 @@ pub struct Question {
     pub updated_at: i64,
 }
 
-// ---------------------------------------------------------- examinations
+/*
+============================================================================
+Examinations
+============================================================================
+*/
 
+// Represents the lifecycle state of an examination.
+// Serialized using snake_case names.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ExamStatus {
@@ -143,17 +197,21 @@ pub enum ExamStatus {
     Archived,
 }
 
+// Defines when students are allowed to view examination results.
+// Serialized using snake_case names.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ResultVisibility {
-    /// Visible as soon as the attempt is submitted.
+    // Results become visible as soon as the attempt is submitted.
     Immediate,
-    /// Visible once the examination window has closed.
+    // Results become visible after the examination window has closed.
     AfterEnd,
-    /// Visible only after an admin releases the results.
+    // Results remain hidden until an administrator releases them.
     Manual,
 }
 
+// Defines how students are selected for examination eligibility.
+// Serialized using snake_case names.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum EligibilityMode {
@@ -161,6 +219,7 @@ pub enum EligibilityMode {
     Selected,
 }
 
+// Stores the student eligibility configuration for an examination.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Eligibility {
     pub mode: EligibilityMode,
@@ -168,7 +227,9 @@ pub struct Eligibility {
     pub student_ids: Vec<String>,
 }
 
-/// A frozen copy of a question as it appeared when the examination was published.
+// Stores a frozen copy of a question as it appeared when the examination
+// was published. Preserves the published question content and answer key
+// independently of subsequent changes to the original question.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct SnapshotQuestion {
     pub question_id: String,
@@ -185,6 +246,8 @@ pub struct SnapshotQuestion {
     pub negative_marks: f64,
 }
 
+// Stores examination configuration, scheduling, eligibility,
+// published question snapshots, and result visibility settings.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Exam {
     pub id: String,
@@ -205,13 +268,13 @@ pub struct Exam {
     pub results_released: bool,
     pub shuffle_questions: bool,
     pub shuffle_options: bool,
-    /// When set, every question in the paper is worth this many marks.
+    // When configured, assigns the same marks value to every question.
     #[serde(default)]
     pub marks_per_question: Option<f64>,
-    /// Question selection while the exam is a draft.
+    // Stores the selected question IDs while the examination is a draft.
     #[serde(default)]
     pub draft_question_ids: Vec<String>,
-    /// Immutable paper, populated at publish time.
+    // Stores the immutable question paper populated during publication.
     #[serde(default)]
     pub snapshot: Vec<SnapshotQuestion>,
     #[serde(default)]
@@ -223,8 +286,14 @@ pub struct Exam {
     pub updated_at: i64,
 }
 
-// -------------------------------------------------------------- attempts
+/*
+============================================================================
+Examination Attempts
+============================================================================
+*/
 
+// Represents the current lifecycle state of a student examination attempt.
+// Serialized using snake_case names.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum AttemptStatus {
@@ -232,6 +301,8 @@ pub enum AttemptStatus {
     Submitted,
 }
 
+// Stores a student's answer state for an individual question.
+// Includes the selected option, review flag, and last update timestamp.
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct AnswerState {
     #[serde(default)]
@@ -242,6 +313,7 @@ pub struct AnswerState {
     pub updated_at: i64,
 }
 
+// Stores examination performance statistics for an individual subject.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct SubjectStat {
     pub subject_id: String,
@@ -253,6 +325,8 @@ pub struct SubjectStat {
     pub marks_total: f64,
 }
 
+// Stores a student's examination attempt, including timing, question order,
+// submitted answers, scoring results, and subject-level performance data.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Attempt {
     pub id: String,
@@ -268,7 +342,7 @@ pub struct Attempt {
     pub answers: HashMap<String, AnswerState>,
     #[serde(default)]
     pub submitted_at: Option<i64>,
-    /// `manual` or `timeout`.
+    // Identifies whether submission was manual or triggered by timeout.
     #[serde(default)]
     pub submit_reason: Option<String>,
     #[serde(default)]
@@ -293,11 +367,17 @@ pub struct Attempt {
     pub time_taken_secs: i64,
 }
 
-// -------------------------------------------------------------- sessions
+/*
+============================================================================
+Authentication Sessions
+============================================================================
+*/
 
+// Represents a server-side authentication session.
+// The document ID contains the SHA-256 hash of the cookie token;
+// the raw session token is never stored in this document.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Session {
-    /// SHA-256 of the cookie token (the raw token is never stored).
     pub id: String,
     pub user_id: String,
     pub created_at: i64,
@@ -306,8 +386,13 @@ pub struct Session {
     pub user_agent: String,
 }
 
-// ------------------------------------------------------------ audit logs
+/*
+============================================================================
+Administrative Audit Logs
+============================================================================
+*/
 
+// Records an administrative action for auditing and activity tracking.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct AuditLog {
     pub id: String,

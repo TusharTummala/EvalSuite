@@ -1,4 +1,23 @@
-//! Helpers shared by every API module: JSON extractor, pagination, validation, CSV.
+
+/*
+ =============================================================================
+ Shared API Utilities Module
+ =============================================================================
+
+ Provides reusable utilities and common functionality for API modules.
+
+ Responsibilities:
+   - Standardize JSON request extraction and response serialization.
+   - Implement pagination with bounded query parameters.
+   - Normalize and validate email addresses.
+   - Enforce password complexity and field length requirements.
+   - Escape CSV values and prevent spreadsheet formula injection.
+   - Generate CSV responses with appropriate HTTP headers.
+   - Provide numeric rounding utilities.
+   - Validate shared utility behavior through unit tests.
+
+ =============================================================================
+*/
 
 use crate::errors::{AppError, AppResult};
 use axum::{
@@ -7,9 +26,16 @@ use axum::{
 };
 use serde::{de::DeserializeOwned, Serialize};
 
-/// `Json<T>` that reports malformed bodies using the standard error envelope.
+/*
+ Wraps JSON request data and converts extraction failures into the
+ application's standardized error response.
+*/
 pub struct ApiJson<T>(pub T);
 
+/*
+ Implements JSON request extraction with application-specific error handling.
+ Rejects malformed request bodies using the standard API error type.
+*/
 impl<S, T> FromRequest<S> for ApiJson<T>
 where
     T: DeserializeOwned,
@@ -25,12 +51,19 @@ where
     }
 }
 
+/*
+ Serializes the wrapped value as a JSON response.
+*/
 impl<T: Serialize> IntoResponse for ApiJson<T> {
     fn into_response(self) -> axum::response::Response {
         Json(self.0).into_response()
     }
 }
 
+/*
+ Represents a paginated collection with its total record count and
+ the pagination parameters used to retrieve the current page.
+*/
 #[derive(Serialize)]
 pub struct Page<T> {
     pub items: Vec<T>,
@@ -39,19 +72,33 @@ pub struct Page<T> {
     pub limit: u64,
 }
 
-/// Clamp user supplied paging parameters; returns `(page, limit, skip)`.
+/*
+ Normalizes pagination parameters and restricts the page size to a safe range.
+ Returns the resolved page number, page size, and database offset.
+*/
 pub fn paging(page: Option<u64>, limit: Option<u64>) -> (u64, u64, u64) {
     let page = page.unwrap_or(1).max(1);
     let limit = limit.unwrap_or(20).clamp(1, 100);
     (page, limit, (page - 1) * limit)
 }
 
-// ------------------------------------------------------------ validation
+/*
+ =============================================================================
+ Validation Utilities
+ =============================================================================
+*/
 
+/*
+ Trims surrounding whitespace and converts an email address to lowercase.
+*/
 pub fn normalize_email(email: &str) -> String {
     email.trim().to_lowercase()
 }
 
+/*
+ Performs basic structural validation of an email address.
+ Checks its length, whitespace, local part, and domain structure.
+*/
 pub fn valid_email(email: &str) -> bool {
     let e = email.trim();
     if e.len() < 5 || e.len() > 254 || e.contains(char::is_whitespace) {
@@ -69,6 +116,10 @@ pub fn valid_email(email: &str) -> bool {
     }
 }
 
+/*
+ Validates an email address and returns a standardized application error
+ when the supplied value does not satisfy the validation rules.
+*/
 pub fn check_email(email: &str) -> AppResult<()> {
     if valid_email(email) {
         Ok(())
@@ -77,6 +128,10 @@ pub fn check_email(email: &str) -> AppResult<()> {
     }
 }
 
+/*
+ Enforces the application's password length and character requirements.
+ Requires at least one alphabetic character and one ASCII digit.
+*/
 pub fn check_password(password: &str) -> AppResult<()> {
     let ok_len = (8..=128).contains(&password.chars().count());
     let has_letter = password.chars().any(|c| c.is_alphabetic());
@@ -88,6 +143,10 @@ pub fn check_password(password: &str) -> AppResult<()> {
     }
 }
 
+/*
+ Validates the trimmed length of a field against the specified boundaries.
+ Returns an application error when the value falls outside the allowed range.
+*/
 pub fn check_len(field: &str, value: &str, min: usize, max: usize) -> AppResult<()> {
     let n = value.trim().chars().count();
     if n < min || n > max {
@@ -97,10 +156,16 @@ pub fn check_len(field: &str, value: &str, min: usize, max: usize) -> AppResult<
     }
 }
 
-// ------------------------------------------------------------------- CSV
+/*
+ =============================================================================
+ CSV Utilities
+ =============================================================================
+*/
 
-/// Quote a CSV cell. Cells that start with a formula character are prefixed with `'`
-/// so spreadsheet software does not execute them.
+/*
+ Escapes a CSV cell according to CSV quoting rules.
+ Prefixes spreadsheet formula characters to reduce formula injection risks.
+*/
 pub fn csv_cell(value: &str) -> String {
     let mut v = value.to_string();
     if v.starts_with(['=', '+', '-', '@', '\t', '\r']) {
@@ -113,10 +178,18 @@ pub fn csv_cell(value: &str) -> String {
     }
 }
 
+/*
+ Converts a collection of values into a comma-separated CSV row.
+ Applies cell escaping to every value before joining them.
+*/
 pub fn csv_row(cells: &[String]) -> String {
     cells.iter().map(|c| csv_cell(c)).collect::<Vec<_>>().join(",")
 }
 
+/*
+ Builds an HTTP response containing CSV data with download headers.
+ Sets the content type and attachment filename for the response.
+*/
 pub fn csv_response(filename: &str, body: String) -> axum::response::Response {
     (
         [
@@ -131,14 +204,30 @@ pub fn csv_response(filename: &str, body: String) -> axum::response::Response {
         .into_response()
 }
 
+/*
+ Rounds a floating-point value to two decimal places.
+*/
 pub fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
+/*
+ =============================================================================
+ Unit Tests
+ =============================================================================
+*/
+
+/*
+ Validates email address acceptance and rejection for representative inputs.
+*/
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /*
+     Verifies that structurally valid email addresses are accepted
+     and malformed addresses are rejected.
+    */
     #[test]
     fn email_validation() {
         assert!(valid_email("a@b.co"));
@@ -147,6 +236,9 @@ mod tests {
         assert!(!valid_email("a b@c.com"));
     }
 
+    /*
+     Verifies password length and character requirements.
+    */
     #[test]
     fn password_policy() {
         assert!(check_password("abcdef12").is_ok());
@@ -155,6 +247,9 @@ mod tests {
         assert!(check_password("12345678").is_err());
     }
 
+    /*
+     Verifies CSV quoting, escaping, and spreadsheet formula protection.
+    */
     #[test]
     fn csv_escaping_and_formula_guard() {
         assert_eq!(csv_cell("plain"), "plain");
@@ -163,6 +258,9 @@ mod tests {
         assert_eq!(csv_cell("=1+1"), "'=1+1");
     }
 
+    /*
+     Verifies default pagination values and boundary enforcement.
+    */
     #[test]
     fn paging_is_clamped() {
         assert_eq!(paging(None, None), (1, 20, 0));
